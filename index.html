@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Initials Cube Puncturer</title>
+    <style>
+        body { margin: 0; background-color: #000; color: white; overflow: hidden; }
+        canvas { display: block; }
+        #info {
+            position: absolute;
+            top: 10px;
+            width: 100%;
+            text-align: center;
+            font-family: sans-serif;
+            z-index: 1000;
+        }
+        input, button {
+            padding: 8px; margin: 0 5px; border-radius: 5px; border: 1px solid #555;
+            background-color: #333; color: white; cursor: pointer; font-size: 14px;
+        }
+        button:hover { background-color: #555; }
+    </style>
+</head>
+<body>
+    <div id="info">
+        Enter three initials: <input type="text" id="initials" maxlength="3" value="ABC">
+        <button id="generate">Generate</button>
+        <button id="saveSTL">Save as STL</button>
+    </div>
+
+    <!-- Script loading order is correct -->
+    <script src="./three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/deprecated/Geometry.js"></script>
+    <script src="./ThreeBSP.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/exporters/STLExporter.js"></script>
+
+    <script>
+        let scene, camera, renderer, controls, finalMesh;
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x222222);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(30, 40, 50);
+            camera.lookAt(new THREE.Vector3(0, 0, 0));
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+
+            const ambientLight = new THREE.AmbientLight(0xcccccc, 0.6);
+            scene.add(ambientLight);
+            const pointLight = new THREE.PointLight(0xffffff, 0.9);
+            camera.add(pointLight);
+            scene.add(camera);
+
+            animate();
+            generateCube();
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        function generateCube() {
+            if (finalMesh) {
+                scene.remove(finalMesh);
+                finalMesh.geometry.dispose();
+                if (finalMesh.material) finalMesh.material.dispose();
+            }
+
+            const initials = document.getElementById('initials').value.toUpperCase();
+            if (initials.length !== 3) {
+                alert("Please enter exactly three initials.");
+                return;
+            }
+
+            const loader = new THREE.FontLoader();
+            loader.load('Gunplay_Regular.json', function (font) {
+                const letterSize = 25;
+                const padding = 10;
+                const cubeSize = letterSize + padding;
+                const textDepth = cubeSize * 1.5;
+                const bevelSize = 0.5; // Our new bevel setting
+
+                const cubeMaterial = new THREE.MeshPhongMaterial({
+                    color: 0x00b8ff, shininess: 80, side: THREE.DoubleSide
+                });
+
+                // --- NEW CODE: CREATE A BEVELED CUBE ---
+                // 1. Define a 2D square shape.
+                const squareShape = new THREE.Shape();
+                const halfSize = cubeSize / 2;
+                squareShape.moveTo(-halfSize, -halfSize);
+                squareShape.lineTo(halfSize, -halfSize);
+                squareShape.lineTo(halfSize, halfSize);
+                squareShape.lineTo(-halfSize, halfSize);
+                squareShape.lineTo(-halfSize, -halfSize);
+
+                // 2. Define the extrusion settings with a bevel.
+                const extrudeSettings = {
+                    steps: 1,
+                    depth: cubeSize, // How deep to extrude the shape
+                    bevelEnabled: true,
+                    bevelThickness: bevelSize,
+                    bevelSize: bevelSize,
+                    bevelSegments: 2 // Low segment count for a sharp, chamfer-like bevel
+                };
+
+                // 3. Create the geometry by extruding the shape.
+                const cubeBufferGeom = new THREE.ExtrudeGeometry(squareShape, extrudeSettings);
+                // 4. Center the resulting geometry.
+                cubeBufferGeom.center();
+                // --- END OF NEW CODE ---
+
+
+                // Convert to the old Geometry format that ThreeBSP requires
+                const cubeGeom = new THREE.Geometry().fromBufferGeometry(cubeBufferGeom);
+                const cubeMesh = new THREE.Mesh(cubeGeom, cubeMaterial);
+                const cubeBSP = new ThreeBSP(cubeMesh);
+
+                const textOptions = { font, size: letterSize, height: 1, bevelEnabled: false };
+
+                // Create and convert letter geometries
+                const textBufferGeom1 = new THREE.TextGeometry(initials[0], textOptions);
+                const letterMesh1 = new THREE.Mesh(new THREE.Geometry().fromBufferGeometry(textBufferGeom1));
+                letterMesh1.geometry.center();
+                letterMesh1.scale.set(1, 1, textDepth);
+                const letterBSP1 = new ThreeBSP(letterMesh1);
+
+                const textBufferGeom2 = new THREE.TextGeometry(initials[1], textOptions);
+                const letterMesh2 = new THREE.Mesh(new THREE.Geometry().fromBufferGeometry(textBufferGeom2));
+                letterMesh2.geometry.center();
+                letterMesh2.rotation.x = -Math.PI / 2;
+                letterMesh2.scale.set(1, 1, textDepth);
+                const letterBSP2 = new ThreeBSP(letterMesh2);
+
+                const textBufferGeom3 = new THREE.TextGeometry(initials[2], textOptions);
+                const letterMesh3 = new THREE.Mesh(new THREE.Geometry().fromBufferGeometry(textBufferGeom3));
+                letterMesh3.geometry.center();
+                letterMesh3.rotation.y = Math.PI / 2;
+                letterMesh3.scale.set(1, 1, textDepth);
+                const letterBSP3 = new ThreeBSP(letterMesh3);
+
+                // Perform CSG subtractions on the BSP objects
+                let resultBSP = cubeBSP.subtract(letterBSP1);
+                resultBSP = resultBSP.subtract(letterBSP2);
+                resultBSP = resultBSP.subtract(letterBSP3);
+                
+                const resultOldGeometry = resultBSP.toGeometry();
+                
+                const finalGeometry = new THREE.BufferGeometry();
+                
+                const vertices = resultOldGeometry.vertices;
+                const positions = new Float32Array(vertices.length * 3);
+                for (let i = 0; i < vertices.length; i++) {
+                    positions[i * 3]     = vertices[i].x;
+                    positions[i * 3 + 1] = vertices[i].y;
+                    positions[i * 3 + 2] = vertices[i].z;
+                }
+                finalGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+                
+                const faces = resultOldGeometry.faces;
+                const indices = new Uint16Array(faces.length * 3);
+                for (let i = 0; i < faces.length; i++) {
+                    indices[i * 3]     = faces[i].a;
+                    indices[i * 3 + 1] = faces[i].b;
+                    indices[i * 3 + 2] = faces[i].c;
+                }
+                finalGeometry.setIndex(new THREE.BufferAttribute(indices, 1));
+                
+                finalMesh = new THREE.Mesh(finalGeometry, cubeMaterial);
+                
+                finalMesh.geometry.computeVertexNormals();
+                scene.add(finalMesh);
+            });
+        }
+
+        function saveSTL() {
+            if (finalMesh) {
+                const exporter = new THREE.STLExporter();
+                const initials = document.getElementById('initials').value.toUpperCase();
+                const result = exporter.parse(finalMesh, { binary: true });
+                const blob = new Blob([result], { type: 'application/octet-stream' });
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = `initials_cube_${initials}.stl`;
+                link.click();
+            } else {
+                alert("Please generate a cube first.");
+            }
+        }
+
+        document.getElementById('generate').addEventListener('click', generateCube);
+        document.getElementById('saveSTL').addEventListener('click', saveSTL);
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }, false);
+
+        init();
+    </script>
+</body>
+</html>
